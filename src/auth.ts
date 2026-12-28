@@ -34,7 +34,35 @@ const ClickUpProvider: OAuthConfig<ClickUpProfile> = {
   name: 'ClickUp',
   type: 'oauth',
   authorization: { url: 'https://app.clickup.com/api', params: {} },
-  token: 'https://api.clickup.com/api/v2/oauth/token',
+  // ClickUp incluye un `id_token` (JWT con iss=https://api.clickup.com/api/v2/oauth)
+  // en la respuesta del token. Auth.js lo valida como OIDC contra su issuer por
+  // defecto (https://authjs.dev) → "unexpected JWT 'iss' claim" → CallbackRouteError.
+  // Este provider es OAuth 2.0 puro (el perfil sale de `userinfo` con el access_token),
+  // así que eliminamos el id_token de la respuesta para que Auth.js no lo procese.
+  token: {
+    url: 'https://api.clickup.com/api/v2/oauth/token',
+    conform: async (response: Response) => {
+      if (!response.ok) return response
+      const text = await response.text()
+      let body = text
+      try {
+        const json = JSON.parse(text) as Record<string, unknown>
+        if ('id_token' in json) {
+          delete json.id_token
+          body = JSON.stringify(json)
+        }
+      } catch {
+        /* respuesta no-JSON: se devuelve sin tocar */
+      }
+      const headers = new Headers(response.headers)
+      headers.delete('content-length') // el tamaño cambió al quitar el id_token
+      return new Response(body, {
+        status: response.status,
+        statusText: response.statusText,
+        headers,
+      })
+    },
+  },
   userinfo: 'https://api.clickup.com/api/v2/user',
   clientId: process.env.AUTH_CLICKUP_ID,
   clientSecret: process.env.AUTH_CLICKUP_SECRET,
