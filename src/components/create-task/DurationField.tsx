@@ -1,0 +1,131 @@
+/* eslint-disable @typescript-eslint/no-explicit-any */
+
+import React from 'react'
+import { useFormikContext } from 'formik'
+import { HugeiconsIcon } from '@hugeicons/react'
+import { Clock01Icon } from '@hugeicons/core-free-icons'
+import { cn } from '@/lib/utils'
+import { Input } from '@/components/shadcn/input'
+import { FormValues } from '@/interfaces'
+import { formatDuration, unitToDays, type DurationUnit } from '@/utils/duration-utils'
+
+interface DurationFieldProps {
+  touched?: boolean
+  error?: string
+  onDurationComplete?: (duration: string) => void
+  onDurationChange?: (duration: string) => void
+  tierDuration?: number
+  unit?: DurationUnit
+}
+
+export const DurationField: React.FC<DurationFieldProps> = ({
+  touched,
+  error,
+  onDurationComplete,
+  onDurationChange,
+  tierDuration,
+  unit = 'days',
+}) => {
+  const { values, setFieldValue } = useFormikContext<FormValues>()
+
+  const [localInputValue, setLocalInputValue] = React.useState('')
+  const [hasManualEdit, setHasManualEdit] = React.useState(false)
+  const [isApplyingAutomatic, setIsApplyingAutomatic] = React.useState(false)
+
+  const numberOfAssignees = values.assignedUserIds.length
+  const originalDuration = parseFloat(localInputValue) || 0
+  const effectiveDuration = numberOfAssignees > 0 ? originalDuration / numberOfAssignees : originalDuration
+
+  // Sincronizar con Formik cuando el valor cambia externamente (ej. al elegir tier).
+  React.useEffect(() => {
+    const currentFormikValue = (values.durationDays as string) || ''
+    if (currentFormikValue !== localInputValue && !hasManualEdit) {
+      setIsApplyingAutomatic(true)
+      setLocalInputValue(currentFormikValue)
+      setTimeout(() => setIsApplyingAutomatic(false), 100)
+    }
+  }, [values.durationDays, hasManualEdit, localInputValue])
+
+  React.useEffect(() => {
+    setHasManualEdit(false)
+  }, [values.tierId])
+
+  const getStatusIndicator = () => {
+    if (isApplyingAutomatic) return { text: '(Applying...)', color: 'var(--color-primary-400)' }
+    if (hasManualEdit) return { text: '(Manual)', color: 'var(--color-warning-500)' }
+    if (localInputValue && tierDuration !== undefined && tierDuration.toString() === localInputValue) {
+      return { text: '(From Tier)', color: 'var(--color-success-500)' }
+    }
+    return null
+  }
+
+  const statusIndicator = getStatusIndicator()
+
+  // Texto de ayuda: duración efectiva por usuario (parallel) o total.
+  let durationHelper: React.ReactNode = null
+  if (numberOfAssignees > 1 && originalDuration > 0) {
+    durationHelper = (
+      <>
+        Effective duration per user: <strong>{formatDuration(unitToDays(effectiveDuration, unit), unit)}</strong>
+        <br />
+        ({numberOfAssignees} users working in parallel)
+      </>
+    )
+  } else if (numberOfAssignees === 1 && originalDuration > 0) {
+    durationHelper = <>Total duration: {formatDuration(unitToDays(originalDuration, unit), unit)}</>
+  }
+
+  const handleInputChange = (event: React.ChangeEvent<HTMLInputElement>) => {
+    const newValue = event.target.value
+    setLocalInputValue(newValue)
+    setFieldValue('durationDays', newValue)
+
+    if (!isApplyingAutomatic && newValue.trim() !== '') {
+      if (tierDuration === undefined || newValue !== tierDuration.toString()) {
+        setHasManualEdit(true)
+      }
+    }
+
+    if (onDurationChange && newValue.trim() && !isApplyingAutomatic) {
+      const duration = parseFloat(newValue)
+      if (duration > 0) onDurationChange(newValue)
+    }
+  }
+
+  const handleBlur = (event: React.FocusEvent<HTMLInputElement>) => {
+    if (!event || !event.target) return
+    const value = event.target.value.trim()
+    if (onDurationComplete && value && !isApplyingAutomatic) {
+      const durationValue = parseFloat(value)
+      if (durationValue > 0) onDurationComplete(value)
+    }
+  }
+
+  return (
+    <div>
+      <label className="mb-1.5 flex items-center gap-1.5 text-sm font-medium text-foreground">
+        <HugeiconsIcon icon={Clock01Icon} size={18} />
+        Duration
+        {statusIndicator && (
+          <span style={{ color: statusIndicator.color, marginLeft: '4px' }}>{statusIndicator.text}</span>
+        )}
+      </label>
+
+      <Input
+        name="durationDays"
+        type="number"
+        value={localInputValue}
+        onChange={handleInputChange}
+        onBlur={handleBlur}
+        placeholder={`Duration in ${unit}`}
+        step={0.1}
+        className={cn(touched && error && 'ring-1 ring-destructive')}
+      />
+      {touched && error ? (
+        <p className="mt-1 text-xs text-destructive">{error}</p>
+      ) : durationHelper ? (
+        <p className="mt-1 text-xs text-muted-foreground">{durationHelper}</p>
+      ) : null}
+    </div>
+  )
+}
